@@ -108,6 +108,16 @@ jobs:
       - name: Print the debug APK checksum
         run: sha256sum app/build/outputs/apk/debug/*.apk
 
+      # The debug APK itself, so a phone build (e.g. Helio G99 core-pinning tuning) can be grabbed
+      # straight from the run. Unsigned-for-release but installable; CI never signs anything.
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

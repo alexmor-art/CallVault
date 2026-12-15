@@ -25,6 +25,31 @@
 #include <string>
 #include <vector>
 
+#ifdef __linux__
+#include <sched.h>
+#include <unistd.h>
+
+// Pin this process (and every thread it later spawns, which inherit the affinity mask) to the two
+// fastest cores. Helio G99: 2x Cortex-A76 at indices 6 and 7 + 6x Cortex-A55 at 0-5; the general
+// formula n_cores - 2 / n_cores - 1 lands on exactly those on any 8-core big.LITTLE phone where the
+// performance cluster is enumerated last. Falls back to a no-op on devices with fewer than four
+// online-configured cores, so nothing breaks elsewhere. No root required: sched_setaffinity(0, ...)
+// applies to the calling thread's own process, and ggml's OpenMP/std::thread pool created inside
+// llama.cpp inherits the mask from its parent.
+static void pin_to_fast_cores() {
+    long n_cores = sysconf(_SC_NPROCESSORS_CONF);
+    if (n_cores >= 4) {
+        cpu_set_t cpuset;
+        CPU_ZERO(&cpuset);
+        CPU_SET(n_cores - 2, &cpuset);
+        CPU_SET(n_cores - 1, &cpuset);
+        sched_setaffinity(0, sizeof(cpu_set_t), &cpuset);
+    }
+}
+#else
+static void pin_to_fast_cores() {}
+#endif
+
 #include "llama.h"
 #include "ggml.h"
 #include "jni_utf8.h"
@@ -104,6 +129,9 @@ Java_com_baba_callvault_summary_LlamaNative_resetAbort(JNIEnv * /* env */, jobje
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_baba_callvault_summary_LlamaNative_initContext(JNIEnv *env, jobject /* this */, jstring path,
                                                         jstring lib_dir) {
+    // Pin before anything spawns worker threads so the whole ggml pool inherits the big-core mask.
+    pin_to_fast_cores();
+
     const char *c_dir = env->GetStringUTFChars(lib_dir, nullptr);
     ensure_backends(c_dir);
     env->ReleaseStringUTFChars(lib_dir, c_dir);
@@ -176,6 +204,10 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_baba_callvault_summary_LlamaNative_generate(
         JNIEnv *env, jobject /* this */, jlong ptr, jstring prompt, jint maxTokens, jint threads,
         jstring grammar) {
+
+    // Re-assert the big-core mask on every run: cheap, and covers a process whose affinity was
+    // reset (e.g. by the OS) between initContext and generate.
+    pin_to_fast_cores();
 
     if (ptr == 0) return env->NewStringUTF("");
     // A run already told to stop generates nothing, before any JNI string is acquired (r2, N2-118).

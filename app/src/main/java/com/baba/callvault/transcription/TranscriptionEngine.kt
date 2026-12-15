@@ -107,10 +107,16 @@ object TranscriptionEngine {
     /** Left for the OS, the UI and whatever else the phone is doing while this runs. */
     private const val RESERVED_CORES = 2
 
-    /** Past this, ggml's gains flatten while contention with the rest of the phone does not. */
-    private const val MAX_THREADS = 6
+    /**
+     * Cap on engine threads. Two, matching the Helio G99's two Cortex-A76 performance cores
+     * (indices 6 and 7), which the native side pins every worker to (see `pin_to_fast_cores()`
+     * in llamacv.cpp / whispercv.cpp). Fewer, faster threads beat more, straggling ones at
+     * every ggml layer barrier.
+     */
+    private const val MAX_THREADS = 2
 
-    fun preferredThreadCount(): Int = threadCountFor(Runtime.getRuntime().availableProcessors())
+    /** Always [MAX_THREADS]: both engines run pinned to the two performance cores only. */
+    fun preferredThreadCount(): Int = MAX_THREADS
 
     /**
      * How far through the current recording whisper is, 0-100. Zero when nothing is running.

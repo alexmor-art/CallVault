@@ -15,6 +15,31 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+
+#ifdef __linux__
+#include <sched.h>
+#include <unistd.h>
+
+// Pin this process (and every thread it later spawns, which inherit the affinity mask) to the two
+// fastest cores. Helio G99: 2x Cortex-A76 at indices 6 and 7 + 6x Cortex-A55 at 0-5; the general
+// formula n_cores - 2 / n_cores - 1 lands on exactly those on any 8-core big.LITTLE phone where the
+// performance cluster is enumerated last. No-op on devices with fewer than four configured cores.
+// Same code and reasoning as llamacv.cpp. No root required: sched_setaffinity(0, ...) applies to
+// the calling thread's own process, and ggml's worker pool created inside whisper.cpp inherits it.
+static void pin_to_fast_cores() {
+    long n_cores = sysconf(_SC_NPROCESSORS_CONF);
+    if (n_cores >= 4) {
+        cpu_set_t cpuset;
+        CPU_ZERO(&cpuset);
+        CPU_SET(n_cores - 2, &cpuset);
+        CPU_SET(n_cores - 1, &cpuset);
+        sched_setaffinity(0, sizeof(cpu_set_t), &cpuset);
+    }
+}
+#else
+static void pin_to_fast_cores() {}
+#endif
+
 #include "whisper.h"
 #include "ggml-backend.h"
 #include "jni_utf8.h"
@@ -127,6 +152,9 @@ Java_com_baba_callvault_transcription_WhisperNative_systemInfo(JNIEnv *env, jobj
 JNIEXPORT jlong JNICALL
 Java_com_baba_callvault_transcription_WhisperNative_initContext(JNIEnv *env, jobject, jstring path,
                                                                 jstring lib_dir) {
+    // Pin before anything spawns worker threads so the whole ggml pool inherits the big-core mask.
+    pin_to_fast_cores();
+
     const char *d = env->GetStringUTFChars(lib_dir, nullptr);
     ensure_backends(d);
     env->ReleaseStringUTFChars(lib_dir, d);
@@ -177,6 +205,9 @@ JNIEXPORT jint JNICALL
 Java_com_baba_callvault_transcription_WhisperNative_transcribe(
         JNIEnv *env, jobject, jlong ptr, jfloatArray audio, jint threads, jstring language,
         jstring prompt, jstring vad_model_path, jint beam_size, jint max_text_ctx) {
+    // Re-assert the big-core mask on every run: cheap, and covers a process whose affinity was
+    // reset (e.g. by the OS) between initContext and transcribe.
+    pin_to_fast_cores();
     // A run already told to stop decodes nothing, before any JNI string or array is acquired (r2, N2-118). Non-zero and
     // with the flag set, so Kotlin reads it as interrupted, never as a failed pass.
     if (g_abort.load(std::memory_order_relaxed)) return WHISPERCV_ABORTED_AT_ENTRY;

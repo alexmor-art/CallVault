@@ -14,20 +14,18 @@ import org.junit.Test
 class TranscriptionEngineTest {
 
     @Test
-    fun `uses every available core`() {
-        // Measured on the OP12 (SM8650: 6 performance + 2 efficiency cores) with
-        // large-v3-turbo-q5_0 -- 4 threads 140.4 s, 6 threads 99.2 s, 8 threads 95.9 s.
-        // All-cores won, so the "prefer performance cores" heuristic this was originally
-        // designed with was rejected on evidence. Do not reinstate it without new numbers.
-        assertEquals(6, TranscriptionEngine.threadCountFor(availableProcessors = 8))
+    fun `caps threads at the performance-core count`() {
+        // Helio G99 tuning: both engines run pinned to the two Cortex-A76 cores (6 and 7), so the
+        // thread budget is capped at MAX_THREADS = 2 regardless of how many cores are online.
+        assertEquals(2, TranscriptionEngine.threadCountFor(availableProcessors = 8))
     }
 
     @Test
     fun `never returns fewer than one thread`() {
         assertEquals(1, TranscriptionEngine.threadCountFor(availableProcessors = 1))
         assertEquals(2, TranscriptionEngine.threadCountFor(availableProcessors = 4))
-        // Capped: a 12-core desktop-class chip still gets six, not ten.
-        assertEquals(6, TranscriptionEngine.threadCountFor(availableProcessors = 12))
+        // Capped: a 12-core desktop-class chip still gets two, not ten.
+        assertEquals(2, TranscriptionEngine.threadCountFor(availableProcessors = 12))
     }
 
     @Test
